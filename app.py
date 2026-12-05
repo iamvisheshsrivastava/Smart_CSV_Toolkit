@@ -52,7 +52,7 @@ from PIL import Image
 from bs4 import BeautifulSoup
 from wordcloud import WordCloud
 
-from openai import OpenAI
+from openai import OpenAI, AuthenticationError, RateLimitError, APIConnectionError
 from streamlit_agraph import agraph, Config
 import streamlit.components.v1 as components
 
@@ -159,7 +159,9 @@ def call_llm(prompt: str, temperature: float = 0.3, max_tokens: int = 2000) -> s
         Stripped text response from the model.
 
     Raises:
-        ValueError: If ``OPENROUTER_API_KEY`` is not configured.
+                ValueError: If ``OPENROUTER_API_KEY`` is not configured, if OpenRouter rejects
+            the key, rate-limits the request, or cannot be reached, or if the model
+            returns no content.
     """
     try:
         api_key = st.secrets.get("OPENROUTER_API_KEY", "")
@@ -172,12 +174,24 @@ def call_llm(prompt: str, temperature: float = 0.3, max_tokens: int = 2000) -> s
 
     client = OpenAI(base_url="https://openrouter.ai/api/v1", api_key=api_key)
     model_name = os.getenv("OPENROUTER_MODEL", "z-ai/glm-4.6")
-    response = client.chat.completions.create(
-        model=model_name,
-        messages=[{"role": "user", "content": prompt}],
-        temperature=temperature,
-        max_tokens=max_tokens,
-    )
+
+    try:
+        response = client.chat.completions.create(
+            model=model_name,
+            messages=[{"role": "user", "content": prompt}],
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+    except AuthenticationError as e:
+        raise ValueError(
+            "Your OpenRouter API key was rejected. Check OPENROUTER_API_KEY in secrets.toml or your environment variables."
+        ) from e
+    except RateLimitError as e:
+        raise ValueError("OpenRouter rate limit reached. Please try again in a minute.") from e
+    except APIConnectionError as e:
+        raise ValueError("Could not reach OpenRouter. Check your internet connection and try again.") from e
+
+    
     # Reasoning models (GLM-4.6 included) can spend the whole max_tokens
     # budget on hidden reasoning and return content: None for longer/more
     # complex prompts instead of the expected text.
