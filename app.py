@@ -159,9 +159,10 @@ def call_llm(prompt: str, temperature: float = 0.3, max_tokens: int = 2000) -> s
         Stripped text response from the model.
 
     Raises:
-                ValueError: If ``OPENROUTER_API_KEY`` is not configured, if OpenRouter rejects
-            the key, rate-limits the request, or cannot be reached, or if the model
-            returns no content.
+        ValueError: If ``OPENROUTER_API_KEY`` is not configured, if the key is
+            invalid/revoked, if OpenRouter rate-limits the request, if
+            OpenRouter cannot be reached, or if the model returns an empty
+            response.
     """
     try:
         api_key = st.secrets.get("OPENROUTER_API_KEY", "")
@@ -174,7 +175,6 @@ def call_llm(prompt: str, temperature: float = 0.3, max_tokens: int = 2000) -> s
 
     client = OpenAI(base_url="https://openrouter.ai/api/v1", api_key=api_key)
     model_name = os.getenv("OPENROUTER_MODEL", "z-ai/glm-4.6")
-
     try:
         response = client.chat.completions.create(
             model=model_name,
@@ -182,16 +182,21 @@ def call_llm(prompt: str, temperature: float = 0.3, max_tokens: int = 2000) -> s
             temperature=temperature,
             max_tokens=max_tokens,
         )
-    except AuthenticationError as e:
+    except AuthenticationError as exc:
         raise ValueError(
-            "Your OpenRouter API key was rejected. Check OPENROUTER_API_KEY in secrets.toml or your environment variables."
-        ) from e
-    except RateLimitError as e:
-        raise ValueError("OpenRouter rate limit reached. Please try again in a minute.") from e
-    except APIConnectionError as e:
-        raise ValueError("Could not reach OpenRouter. Check your internet connection and try again.") from e
-
-    
+            "OpenRouter rejected OPENROUTER_API_KEY (invalid or revoked). "
+            "Check your API key in .env or .streamlit/secrets.toml."
+        ) from exc
+    except RateLimitError as exc:
+        raise ValueError(
+            "OpenRouter rate limit or quota exceeded. "
+            "Wait a moment and retry, or check your OpenRouter account credits."
+        ) from exc
+    except APIConnectionError as exc:
+        raise ValueError(
+            "Could not connect to OpenRouter. "
+            "Check your internet connection and try again."
+        ) from exc
     # Reasoning models (GLM-4.6 included) can spend the whole max_tokens
     # budget on hidden reasoning and return content: None for longer/more
     # complex prompts instead of the expected text.
