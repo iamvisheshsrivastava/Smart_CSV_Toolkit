@@ -3,3 +3,25 @@
 # this keeps Streamlit's own uploader limit close to that, rather than the
 # 200MB default, as defense in depth.
 maxUploadSize = 25
+
+# --- Reverse-proxy (Render) compatibility ---
+# We are always served through Render's reverse proxy, which terminates TLS
+# and forwards to this container over plain HTTP/WS on an internal network.
+# Streamlit's CORS check compares the request's Origin header against the
+# server's own host, which does not match once a proxy/custom domain sits in
+# front of it; left enabled, this can silently break the websocket connection
+# that streams the actual app UI (`/_stcore/stream`) even though plain HTTP
+# health checks keep working fine. Per Streamlit's own docs, disabling CORS
+# without also disabling XSRF protection has no effect: "If XSRF protection
+# is enabled and CORS protection is disabled at the same time, Streamlit
+# will enable them both instead." So both must be turned off together here.
+# (CSRF risk is low for this app: there's no cookie-based auth/session to
+# forge requests against.)
+enableCORS = false
+enableXsrfProtection = false
+
+# Some proxies (and the intermediate layers Render's own proxy may use)
+# don't reliably handle the permessage-deflate compression extension on
+# websocket frames, which can cause the stream to hang without any visible
+# error. Disable it explicitly rather than relying on the version default.
+enableWebsocketCompression = false
