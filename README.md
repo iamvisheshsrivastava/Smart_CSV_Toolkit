@@ -351,3 +351,7 @@ Issues and PRs are welcome. Please include a clear description, steps to reprodu
 
 ---
 
+
+## License
+
+This project is licensed under the MIT License. See [LICENSE](LICENSE).
