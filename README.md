@@ -6,7 +6,7 @@ A Streamlit app for cleaning messy CSVs, figuring out what's actually in each co
 
 > **TL;DR**
 > • **Tab 1 – CSV Cleaner:** choose built‑in steps from `table_steps.json`, get **LLM suggestions**, optionally apply **LLM‑generated Python code** (shown before execution), and download the cleaned CSV.
-> • **Tab 2 – Metadata Inspector:** upload/merge up to 5 CSVs, **infer column types**, preview media/links, and **auto‑generate plots** (with or without LLM help).
+> • **Tab 2 – Metadata Inspector:** upload/merge up to 5 tables, **infer column types**, preview media/links, and **auto‑generate plots** (with or without LLM help).
 > • **Advanced:** interactive **decision‑tree UI** for guided cleaning; optional **custom LLM API**; session/file/event **audit logging** with timestamped CSVs.
 
 ---
@@ -35,6 +35,11 @@ A quick walkthrough of the CSV Cleaner tab (Tab 1), using a small sample CSV wit
 
 ## Features
 
+* **Table uploads**
+
+  * The cleaner, batch runner and merge tool accept CSV, tab-separated TSV, XLSX and XLS files. Choose one worksheet per workbook. The first sheet is selected by default.
+  * Cleaned files are still exported as CSV, including the files in the batch ZIP.
+
 * **Guided CSV Cleaning**
 
   * Configurable steps defined in `table_steps.json` (sliders, selects, text inputs rendered dynamically)
@@ -56,9 +61,9 @@ A quick walkthrough of the CSV Cleaner tab (Tab 1), using a small sample CSV wit
     * Email/Phone → frequency bars
     * URLs → previews (images, videos) + **webpage summarization** via LLM for general links
 
-* **Multi‑CSV Merge UI**
+* **Multi-file Merge UI**
 
-  * Upload up to **5** CSVs, configure pairwise joins (keys + type), then merge CSVs with one click
+  * Upload up to **5** files, configure pairwise joins (keys + type), then merge the tables with one click
 
 * **Interactive Cleaning Graph**
 
