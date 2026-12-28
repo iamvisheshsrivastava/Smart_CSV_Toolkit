@@ -3,7 +3,7 @@ app.py — Smart CSV Toolkit
 ===========================
 Main Streamlit application with three tabs:
 
-    Tab 1 – CSV Cleaner:        Upload a CSV, select pipeline steps (with
+    Tab 1 – CSV Cleaner:        Upload a table, select pipeline steps (with
                                 configurable parameters), request AI-generated
                                 cleaning suggestions, and download the result.
 
@@ -57,6 +57,7 @@ from streamlit_agraph import agraph, Config
 import streamlit.components.v1 as components
 
 from pipeline_logic import run_pipeline, sanitize_for_csv
+from table_uploads import TABLE_TYPES, read_table, worksheet_names
 from metadata_inference import analyze_dataframe, custom_cleaning_via_llm, execute_plot_code, generate_quality_report
 from cleaningDecisionTree import render_pyvis_tree, render_agraph_tree
 from pyvis.network import Network
@@ -93,6 +94,33 @@ def format_option_label(name: str) -> str:
     the widget's ``key`` (state remains unique per step).
     """
     return name.replace("_", " ").title()
+
+
+def clear_upload_results(*keys: str) -> None:
+    """Discard outputs that belong to a previous file or worksheet."""
+    for key in keys:
+        st.session_state.pop(key, None)
+
+
+def select_worksheet(file, scope: str, *reset_keys: str) -> str | None:
+    """Use a separate sheet choice for each workbook in each uploader."""
+    names = worksheet_names(file)
+    if not names:
+        return None
+    return st.selectbox(
+        f"Worksheet for {file.name}",
+        names,
+        key=f"{scope}_sheet_{file.file_id}",
+        on_change=clear_upload_results,
+        args=reset_keys,
+    )
+
+
+def preview_rows(df: pd.DataFrame, key: str, label: str = "Rows to display") -> int:
+    """Short worksheets may have fewer rows than the slider's minimum."""
+    if len(df) <= 5:
+        return len(df)
+    return st.slider(label, min_value=5, max_value=len(df), value=min(10, len(df)), key=key)
 
 
 def check_upload_size(size_bytes: int, label: str = "file") -> bool:
@@ -324,13 +352,18 @@ tab1, tab2, tab3 = st.tabs(["🧼 CSV Cleaner", "🧠 Metadata Inspector", "📚
 
 with tab1:
     st.header("CSV Cleaning with AI Suggestions")
-    st.header("Step 1: Upload CSV")
-    uploaded_file = st.file_uploader("Upload your CSV file", type=["csv"])
+    st.header("Step 1: Upload data")
+    uploaded_file = st.file_uploader("Upload a CSV, TSV or Excel file", type=TABLE_TYPES)
 
     if uploaded_file:
         if not check_upload_size(getattr(uploaded_file, "size", None), label="Uploaded file"):
             st.stop()
-        df = pd.read_csv(uploaded_file)
+        try:
+            sheet = select_worksheet(uploaded_file, "cleaner")
+            df = read_table(uploaded_file, sheet)
+        except Exception as exc:
+            st.error(f"Could not read {uploaded_file.name}: {exc}")
+            st.stop()
         if not check_row_count(df, label="Uploaded file"):
             st.stop()
 
@@ -340,7 +373,7 @@ with tab1:
         # output — the preview above showed the new file, but "Download
         # Cleaned CSV" would still serve the previous file's result until
         # "Run Cleaning Pipeline" was clicked again.
-        file_fingerprint = (uploaded_file.name, getattr(uploaded_file, "size", None))
+        file_fingerprint = (uploaded_file.file_id, sheet)
         if st.session_state.get("_tab1_file_fingerprint") != file_fingerprint:
             st.session_state["_tab1_file_fingerprint"] = file_fingerprint
             st.session_state.pop("cleaned_df", None)
@@ -351,13 +384,13 @@ with tab1:
             st.session_state.custom_suggestion = ""
 
         st.subheader("Preview of Uploaded Data")
-        num_rows = st.slider("Rows to display", min_value=5, max_value=len(df), value=10, key="cleaner_preview_rows")
+        num_rows = preview_rows(df, "cleaner_preview_rows")
         st.dataframe(df.head(num_rows), use_container_width=True)
 
         with st.expander("📋 Or replay a saved recipe (.json)"):
             st.caption(
                 "Upload a recipe exported from a previous run (see 'Download Recipe' "
-                "below) to re-apply the exact same sequence of steps to this CSV, "
+                "below) to re-apply the exact same sequence of steps to this table, "
                 "without reconfiguring the checkboxes below. LLM Data Cleaning steps "
                 "embed the code the LLM generated last time, so replay is fully "
                 "offline/deterministic — no new LLM call is made."
@@ -374,12 +407,12 @@ with tab1:
                         if missing_cols:
                             st.warning(
                                 f"⚠️ This recipe was built for different columns. "
-                                f"Missing from this CSV: {missing_cols}. Steps referencing "
+                                f"Missing from this table: {missing_cols}. Steps referencing "
                                 f"them may fail or be skipped."
                             )
 
                     st.json(recipe_steps)
-                    if st.button("▶️ Apply Recipe to this CSV", key="apply_recipe_btn"):
+                    if st.button("▶️ Apply Recipe to this table", key="apply_recipe_btn"):
                         try:
                             cleaned_df = run_pipeline(df.copy(), recipe_steps)
                             st.session_state.cleaned_df = cleaned_df
@@ -398,7 +431,6 @@ with tab1:
         steps = []
         sections = config.get("processing", {})
 
-        # df is guaranteed to exist here — it was assigned from pd.read_csv above.
         categorical_columns = [
             col for col in df.columns
             if df[col].dtype == "object" or df[col].nunique() < 20
@@ -539,12 +571,8 @@ with tab1:
                 cleaned_df = st.session_state.cleaned_df
 
                 with st.expander("Preview of Cleaned Data", expanded=True):
-                    num_rows_output = st.slider(
-                        "Rows to display (cleaned data)",
-                        min_value=5,
-                        max_value=len(cleaned_df),
-                        value=10,
-                        key="cleaned_rows"
+                    num_rows_output = preview_rows(
+                        cleaned_df, "cleaned_rows", "Rows to display (cleaned data)"
                     )
                     visible_rows = cleaned_df.head(num_rows_output)
                     row_height = 35
@@ -572,7 +600,7 @@ with tab1:
         with st.container():
             st.header("Step 4: Batch Clean Multiple Files")
             st.caption(
-                "Apply the steps checked above (or an uploaded recipe) to many CSVs "
+                "Apply the steps checked above (or an uploaded recipe) to many files "
                 "at once. The execution core (`run_pipeline`) is unchanged — only "
                 "this orchestration loop is new. A bad file won't stop the batch; "
                 "it's flagged in the summary table instead."
@@ -598,15 +626,29 @@ with tab1:
                         st.error(f"❌ Could not parse recipe file: {e}")
 
             batch_files = st.file_uploader(
-                "Upload CSV files to batch clean",
-                type=["csv"],
+                "Upload CSV, TSV or Excel files to batch clean",
+                type=TABLE_TYPES,
                 accept_multiple_files=True,
                 key="batch_files_uploader",
+                on_change=clear_upload_results,
+                args=("batch_summary", "batch_zip"),
             )
+
+            # Render selectors before the button so a sheet change does not run the batch.
+            batch_sheets = {}
+            for batch_file in batch_files:
+                if batch_file.size > MAX_UPLOAD_BYTES:
+                    continue
+                try:
+                    batch_sheets[batch_file.file_id] = select_worksheet(
+                        batch_file, "batch", "batch_summary", "batch_zip"
+                    )
+                except ValueError as exc:
+                    st.error(str(exc))
 
             if st.button("🧹 Run Batch Clean", key="run_batch_clean_btn"):
                 if not batch_files:
-                    st.warning("Upload at least one CSV file first.")
+                    st.warning("Upload at least one file first.")
                 elif not batch_steps:
                     st.warning("No steps selected — check at least one step above, or upload a recipe.")
                 else:
@@ -629,7 +671,9 @@ with tab1:
                                 })
                                 continue
                             try:
-                                batch_df = pd.read_csv(batch_file)
+                                if batch_file.file_id not in batch_sheets:
+                                    raise ValueError("Could not open this workbook.")
+                                batch_df = read_table(batch_file, batch_sheets[batch_file.file_id])
                                 if not check_row_count(batch_df, label=fname):
                                     summary_rows.append({
                                         "File": fname, "Status": "❌ Skipped",
@@ -643,6 +687,11 @@ with tab1:
                                 batch_cleaned = run_pipeline(batch_df.copy(), batch_steps)
 
                                 out_name = f"cleaned_{Path(fname).stem}.csv"
+                                # Different formats can share a stem (sales.csv and sales.xlsx).
+                                suffix = 2
+                                while out_name in zf.namelist():
+                                    out_name = f"cleaned_{Path(fname).stem}_{suffix}.csv"
+                                    suffix += 1
                                 out_bytes = sanitize_for_csv(batch_cleaned).to_csv(index=False).encode("utf-8")
                                 zf.writestr(out_name, out_bytes)
 
@@ -919,7 +968,7 @@ def render_column_visualization(df: pd.DataFrame, col: str, inferred_type: str):
 def multi_csv_merge_ui(max_files: int = 5):
     """
     Streamlit helper that
-      • lets the user upload up to `max_files` CSVs,
+      • lets the user upload up to `max_files` tables,
       • if 1 file   → shows a "Submit" button and stores it as final_df,
       • if >1 file  → lets the user configure joins and shows a
                       "Submit and Merge Files" button,
@@ -927,10 +976,12 @@ def multi_csv_merge_ui(max_files: int = 5):
     """
 
     uploaded_files = st.file_uploader(
-        f"Upload up to {max_files} CSV files",
-        type=["csv"],
+        f"Upload up to {max_files} CSV, TSV or Excel files",
+        type=TABLE_TYPES,
         accept_multiple_files=True,
-        key="multi_csv"
+        key="multi_csv",
+        on_change=clear_upload_results,
+        args=("final_df", "final_df_version"),
     )
 
     if not uploaded_files:
@@ -957,8 +1008,15 @@ def multi_csv_merge_ui(max_files: int = 5):
         )
         return
 
-    dataframes  = [pd.read_csv(f) for f in uploaded_files]
-    file_names  = [f.name for f in uploaded_files]
+    dataframes = []
+    file_names = [f.name for f in uploaded_files]
+    for f in uploaded_files:
+        try:
+            sheet = select_worksheet(f, "merge", "final_df", "final_df_version")
+            dataframes.append(read_table(f, sheet))
+        except Exception as exc:
+            st.error(f"Could not read {f.name}: {exc}")
+            return
 
     total_rows = 0
     for name, d in zip(file_names, dataframes):
@@ -1105,7 +1163,7 @@ with tab2:
             log_event(st.session_state.session_id, "file_upload", f"Saved CSV to {file_path}")
 
         st.subheader("Preview of Uploaded Data")
-        num_rows = st.slider("Rows to display", min_value=5, max_value=len(df), value=10, key="metadata_preview_rows")
+        num_rows = preview_rows(df, "metadata_preview_rows")
         st.dataframe(df.head(num_rows), use_container_width=True)
 
         # ⏺️ Column Type Inference and the Quality Report must reflect the
