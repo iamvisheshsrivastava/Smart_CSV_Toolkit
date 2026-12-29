@@ -1,7 +1,7 @@
 pandas>=2.0.0
 numpy
 scikit-learn
-streamlit==1.57.0
+streamlit==1.69.0
 imbalanced-learn
 nltk
 geopy
